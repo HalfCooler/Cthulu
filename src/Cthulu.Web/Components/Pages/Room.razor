@@ -422,7 +422,7 @@
                 <section class="panel">
                     <div class="panel-title-row">
                         <h2>玩家</h2>
-                        <span class="muted small">顺时针 · 箭头指向下家</span>
+                        <span class="muted small">我在下方 · 顺时针指向下家</span>
                     </div>
                     @RenderPlayersCircle(view, orderedPlayers, interactive: true)
                 </section>
@@ -968,7 +968,7 @@
                 <section class="panel">
                     <div class="panel-title-row">
                         <h2>玩家持有（终局）</h2>
-                        <span class="muted small">顺时针 · 箭头指向下家</span>
+                        <span class="muted small">我在下方 · 顺时针指向下家</span>
                     </div>
                     @RenderPlayersCircle(view, orderedPlayers, interactive: false)
                 </section>
@@ -1164,154 +1164,237 @@
     }
 
     /// <summary>
-    /// Clockwise seat order with arrows pointing to the next seat (下家).
+    /// Rotate the clockwise seat order so the observer always sits at the bottom.
     /// </summary>
     private RenderFragment RenderPlayersCircle(
         RoomView view,
         IReadOnlyList<PlayerPublicView> orderedPlayers,
         bool interactive) => __builder =>
     {
-        <div class="players-circle" role="list">
-            @for (var i = 0; i < orderedPlayers.Count; i++)
+        if (orderedPlayers.Count == 0)
+        {
+            <p class="muted">暂无玩家</p>
+            return;
+        }
+
+        var selfIndex = orderedPlayers.ToList().FindIndex(p => p.PlayerId == view.SelfPlayerId);
+        if (selfIndex < 0)
+            selfIndex = 0;
+        var circlePlayers = Enumerable.Range(0, orderedPlayers.Count)
+            .Select(i => orderedPlayers[(selfIndex + i) % orderedPlayers.Count]).ToList();
+        var inspected = circlePlayers.FirstOrDefault(p => p.PlayerId == _inspectedPlayerId)
+            ?? circlePlayers[0];
+
+        <div class="players-circle">
+            <svg class="players-circle-arrows" viewBox="0 0 1000 1000" fill="none" aria-hidden="true" focusable="false">
+                <defs>
+                    <marker id="player-ring-arrow" viewBox="0 0 10 10" refX="8" refY="5"
+                            markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+                        <path d="M 0 0 L 10 5 L 0 10 z" fill="context-stroke" />
+                    </marker>
+                </defs>
+                <circle cx="500" cy="500" r="350" fill="none" class="players-circle-track" />
+                @if (circlePlayers.Count > 1)
+                {
+                    @for (var i = 0; i < circlePlayers.Count; i++)
+                    {
+                        var next = circlePlayers[(i + 1) % circlePlayers.Count];
+                        <path @key="next.PlayerId" d="@SeatArrowPath(i, circlePlayers.Count)"
+                              class="seat-arrow @(interactive && next.IsCurrentActor ? "actor" : null)"
+                              marker-end="url(#player-ring-arrow)" />
+                    }
+                }
+            </svg>
+            <div class="players-circle-center" aria-live="polite" aria-atomic="true">
+                <span class="muted tiny">@(view.IsFinished ? "对局结束" : "当前行动")</span>
+                <strong>@(view.IsFinished ? "终局回顾" : view.CurrentActorName ?? "同时行动")</strong>
+                <span class="muted tiny">顺时针 ↻</span>
+            </div>
+            <div class="players-circle-seats" role="list" aria-label="玩家座位，顺时针排列，我在下方">
+                @for (var i = 0; i < circlePlayers.Count; i++)
+                {
+                    var seat = circlePlayers[i];
+                    var next = circlePlayers[(i + 1) % circlePlayers.Count];
+                    var selected = interactive && _selectedPlayerIds.Contains(seat.PlayerId);
+                    var acting = interactive && seat.IsCurrentActor;
+                    <div @key="seat.PlayerId" class="players-circle-item" role="listitem" style="@SeatPositionStyle(i, circlePlayers.Count)">
+                        <button type="button"
+                                class="player-seat-card @(seat.IsSelf ? "self" : null) @(acting ? "actor" : null) @(selected ? "selected-player" : null) @(seat.PlayerId == inspected.PlayerId ? "inspected" : null)"
+                                aria-pressed="@(seat.PlayerId == inspected.PlayerId ? "true" : "false")"
+                                title="@($"{seat.Name} · 座 {seat.SeatIndex} · 下家 {next.Name}；点击查看详情{(interactive ? " / 选择目标" : "")}")"
+                                @onclick="() => InspectPlayer(seat.PlayerId, interactive)">
+                            <span class="player-seat-meta">
+                                <span>座 @seat.SeatIndex</span>
+                                <span>@(seat.IsSelf ? "我" : seat.IsBot ? "人机" : seat.IsConnected ? "在线" : "离线")@(seat.IsDealer ? " · 庄" : "")</span>
+                            </span>
+                            <span class="player-seat-name">@seat.Name</span>
+                            <span class="player-seat-status">@(acting ? "行动中" : selected ? "已选目标" : seat.RevealedRank is not null ? $"公开序号 {seat.RevealedRank}" : seat.HasOffer ? "已供奉" : " ")</span>
+                            <span class="player-seat-counts">宝 @seat.GemCount · 秘 @seat.ArcanaCount · 祭 @seat.Relics.Count</span>
+                        </button>
+                    </div>
+                }
+            </div>
+        </div>
+        <p class="muted tiny players-circle-hint">点击座位查看祭品与最近行动@(interactive ? "，或选择秘术目标。" : "。")</p>
+        <div class="player-inspection">
+            @RenderPlayerCard(view, inspected, interactive)
+        </div>
+    };
+
+    private string? _inspectedPlayerId;
+
+    private void InspectPlayer(string playerId, bool interactive)
+    {
+        _inspectedPlayerId = playerId;
+        if (interactive)
+            TogglePlayer(playerId);
+    }
+
+    private static (double X, double Y) SeatPoint(double index, int count)
+    {
+        // Screen coordinates grow downward: increasing the angle moves clockwise from the bottom.
+        var angle = Math.PI / 2 + 2 * Math.PI * index / count;
+        return (500 + 350 * Math.Cos(angle), 500 + 350 * Math.Sin(angle));
+    }
+
+    private static string SeatPositionStyle(int index, int count)
+    {
+        var (x, y) = SeatPoint(index, count);
+        return FormattableString.Invariant($"left:{x / 10:0.###}%;top:{y / 10:0.###}%;");
+    }
+
+    private static string SeatArrowPath(int index, int count)
+    {
+        // Leave space around each seat so the arrowheads remain visible between the cards.
+        var start = SeatPoint(index + 0.35, count);
+        var end = SeatPoint(index + 0.65, count);
+        return FormattableString.Invariant($"M {start.X:0.###} {start.Y:0.###} A 350 350 0 0 1 {end.X:0.###} {end.Y:0.###}");
+    }
+
+    private RenderFragment RenderPlayerCard(RoomView view, PlayerPublicView p, bool interactive) => __builder =>
+    {
+        var playerSel = interactive && _selectedPlayerIds.Contains(p.PlayerId);
+        <div @key="p.PlayerId" class="player-card @(p.IsSelf ? "self" : null) @(p.IsCurrentActor ? "actor" : null) @(p.RevealedRank is not null ? "rank-revealed" : null) @(playerSel ? "selected-player" : null) @(interactive ? null : "readonly")"
+             @onclick="() => { if (interactive) TogglePlayer(p.PlayerId); }">
+            <div class="player-seat muted tiny">座 @p.SeatIndex</div>
+            <div class="player-name">
+                @p.Name
+                @if (p.IsDealer)
+                {
+                    <span class="badge">庄</span>
+                }
+                @if (p.IsBot)
+                {
+                    <span class="badge bot-badge">人机</span>
+                }
+                @if (p.IsSelf)
+                {
+                    <span class="badge self-badge">你</span>
+                }
+            </div>
+            @if (p.RecentAction is not null)
             {
-                var p = orderedPlayers[i];
-                var next = orderedPlayers[(i + 1) % orderedPlayers.Count];
-                var playerSel = interactive && _selectedPlayerIds.Contains(p.PlayerId);
-                <div class="players-circle-item" role="listitem">
-                    <div class="player-card @(p.IsSelf ? "self" : null) @(p.IsCurrentActor ? "actor" : null) @(p.RevealedRank is not null ? "rank-revealed" : null) @(playerSel ? "selected-player" : null) @(interactive ? null : "readonly")"
-                         @onclick="() => { if (interactive) TogglePlayer(p.PlayerId); }">
-                        <div class="player-seat muted tiny">座 @p.SeatIndex</div>
-                        <div class="player-name">
-                            @p.Name
-                            @if (p.IsDealer)
+                <div class="player-recent-action">
+                    <span class="muted tiny">最近行动 · @p.RecentActionContext</span>
+                    <div>@p.RecentAction</div>
+                    @if (p.RecentActionDetails.Count > 0)
+                    {
+                        <details @key="p.RecentAction" class="recent-action-details" @onclick:stopPropagation="true">
+                            <summary>行动详情</summary>
+                            @foreach (var detail in p.RecentActionDetails)
                             {
-                                <span class="badge">庄</span>
+                                <p>@detail</p>
                             }
-                            @if (p.IsBot)
+                        </details>
+                    }
+                </div>
+            }
+            @if (p.RevealedRank is not null)
+            {
+                <div class="player-revealed-rank" title="通灵术猜中，序号已公开">
+                    <span class="rank-chip lit">序号 @p.RevealedRank</span>
+                </div>
+            }
+            @if (interactive)
+            {
+                <div class="player-counts">
+                    宝石 @p.GemCount · 秘术 @p.ArcanaCount
+                    @if (p.VirtualForbiddenKnowledge > 0)
+                    {
+                        <span> · 虚禁 @p.VirtualForbiddenKnowledge</span>
+                    }
+                </div>
+                <div class="player-offer">
+                    @if (p.HasOffer)
+                    {
+                        <span>供奉 @p.OfferGemCount 张</span>
+                    }
+                    else if (view.Phase == "Prep_Offer")
+                    {
+                        <span class="muted">未供奉</span>
+                    }
+                </div>
+            }
+            @if (p.Relics.Count > 0)
+            {
+                <div class="player-relics">
+                    @foreach (var r in p.Relics)
+                    {
+                        if (interactive)
+                        {
+                            var rSel = _selectedRelicId == r.InstanceId && _tradeSellerId == p.PlayerId;
+                            var relicTip = r.TradedSuccessfully
+                                ? r.Description + "（已交易不可再卖）"
+                                : r.Description;
+                            <button type="button"
+                                    class="relic-chip has-tip @(r.TradedSuccessfully ? "traded" : null) @(rSel ? "selected" : null)"
+                                    data-tip="@relicTip"
+                                    title="@relicTip"
+                                    @onclick:stopPropagation="true"
+                                    @onclick="() => SelectTradeRelic(p.PlayerId, r)">
+                                @r.DisplayName
+                            </button>
+                            @if (view.IsCreativeMode && p.IsSelf && !view.IsFinished)
                             {
-                                <span class="badge bot-badge">人机</span>
+                                <button type="button"
+                                        class="btn-mini danger"
+                                        title="归还牌库"
+                                        disabled="@_busy"
+                                        @onclick:stopPropagation="true"
+                                        @onclick="() => CreativeRemoveRelicAsync(r.InstanceId)">×</button>
                             }
-                            @if (p.IsSelf)
-                            {
-                                <span class="badge self-badge">你</span>
-                            }
-                        </div>
-                        @if (p.RecentAction is not null)
-                        {
-                            <div class="player-recent-action">
-                                <span class="muted tiny">最近行动 · @p.RecentActionContext</span>
-                                <div>@p.RecentAction</div>
-                                @if (p.RecentActionDetails.Count > 0)
-                                {
-                                    <details @key="p.RecentAction" class="recent-action-details" @onclick:stopPropagation="true">
-                                        <summary>行动详情</summary>
-                                        @foreach (var detail in p.RecentActionDetails)
-                                        {
-                                            <p>@detail</p>
-                                        }
-                                    </details>
-                                }
-                            </div>
-                        }
-                        @if (p.RevealedRank is not null)
-                        {
-                            <div class="player-revealed-rank" title="通灵术猜中，序号已公开">
-                                <span class="rank-chip lit">序号 @p.RevealedRank</span>
-                            </div>
-                        }
-                        @if (interactive)
-                        {
-                            <div class="player-counts">
-                                宝石 @p.GemCount · 秘术 @p.ArcanaCount
-                                @if (p.VirtualForbiddenKnowledge > 0)
-                                {
-                                    <span> · 虚禁 @p.VirtualForbiddenKnowledge</span>
-                                }
-                            </div>
-                            <div class="player-offer">
-                                @if (p.HasOffer)
-                                {
-                                    <span>供奉 @p.OfferGemCount 张</span>
-                                }
-                                else if (view.Phase == "Prep_Offer")
-                                {
-                                    <span class="muted">未供奉</span>
-                                }
-                            </div>
-                        }
-                        @if (p.Relics.Count > 0)
-                        {
-                            <div class="player-relics">
-                                @foreach (var r in p.Relics)
-                                {
-                                    if (interactive)
-                                    {
-                                        var rSel = _selectedRelicId == r.InstanceId && _tradeSellerId == p.PlayerId;
-                                        var relicTip = r.TradedSuccessfully
-                                            ? r.Description + "（已交易不可再卖）"
-                                            : r.Description;
-                                        <button type="button"
-                                                class="relic-chip has-tip @(r.TradedSuccessfully ? "traded" : null) @(rSel ? "selected" : null)"
-                                                data-tip="@relicTip"
-                                                title="@relicTip"
-                                                @onclick:stopPropagation="true"
-                                                @onclick="() => SelectTradeRelic(p.PlayerId, r)">
-                                            @r.DisplayName
-                                        </button>
-                                        @if (view.IsCreativeMode && p.IsSelf && !view.IsFinished)
-                                        {
-                                            <button type="button"
-                                                    class="btn-mini danger"
-                                                    title="归还牌库"
-                                                    disabled="@_busy"
-                                                    @onclick:stopPropagation="true"
-                                                    @onclick="() => CreativeRemoveRelicAsync(r.InstanceId)">×</button>
-                                        }
-                                    }
-                                    else
-                                    {
-                                        <span class="relic-chip has-tip @(r.TradedSuccessfully ? "traded" : null)"
-                                              data-tip="@r.Description"
-                                              title="@r.Description">@r.DisplayName</span>
-                                    }
-                                }
-                            </div>
                         }
                         else
                         {
-                            <div class="player-relics muted">无祭品</div>
+                            <span class="relic-chip has-tip @(r.TradedSuccessfully ? "traded" : null)"
+                                  data-tip="@r.Description"
+                                  title="@r.Description">@r.DisplayName</span>
                         }
-                        @if (interactive)
-                        {
-                            <div class="conn">
-                                <span class="dot @(p.IsConnected ? "on" : "off")"></span>
-                                @(p.IsConnected ? "在线" : "离线")
-                                @if (view.Phase == "OfferingDay_Trade" && p.HasActedTrade)
-                                {
-                                    <span class="muted"> · 已行动</span>
-                                }
-                                @if (view.Phase == "VoteContinue" && p.HasVoted)
-                                {
-                                    <span class="muted"> · 已投票</span>
-                                }
-                            </div>
-                        }
-                        else if (p.VirtualForbiddenKnowledge > 0)
-                        {
-                            <div class="muted small">虚禁 @p.VirtualForbiddenKnowledge</div>
-                        }
-                    </div>
-                    @if (orderedPlayers.Count > 1)
-                    {
-                        var isWrap = i == orderedPlayers.Count - 1;
-                        <div class="seat-arrow @(isWrap ? "wrap" : null)"
-                             title="@p.Name 的下家是 @next.Name（顺时针@(isWrap ? "，闭环回首座" : "")）"
-                             aria-label="@p.Name 的下家是 @next.Name">
-                            <span class="seat-arrow-glyph" aria-hidden="true">@(isWrap ? "↻" : "→")</span>
-                            <span class="seat-arrow-label">@(isWrap ? "回首" : "下家")</span>
-                        </div>
                     }
                 </div>
+            }
+            else
+            {
+                <div class="player-relics muted">无祭品</div>
+            }
+            @if (interactive)
+            {
+                <div class="conn">
+                    <span class="dot @(p.IsConnected ? "on" : "off")"></span>
+                    @(p.IsConnected ? "在线" : "离线")
+                    @if (view.Phase == "OfferingDay_Trade" && p.HasActedTrade)
+                    {
+                        <span class="muted"> · 已行动</span>
+                    }
+                    @if (view.Phase == "VoteContinue" && p.HasVoted)
+                    {
+                        <span class="muted"> · 已投票</span>
+                    }
+                </div>
+            }
+            else if (p.VirtualForbiddenKnowledge > 0)
+            {
+                <div class="muted small">虚禁 @p.VirtualForbiddenKnowledge</div>
             }
         </div>
     };

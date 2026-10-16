@@ -752,30 +752,162 @@ input:focus {
     margin-top: 0.35rem;
 }
 
-/* Clockwise player row with seat arrows */
+/* Clockwise table: rotate the seats around the observer at the bottom. */
 .players-circle {
+    position: relative;
+    width: min(100%, 560px);
+    aspect-ratio: 1;
+    margin: 0 auto;
+    isolation: isolate;
+}
+
+.players-circle-arrows,
+.players-circle-seats {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+}
+
+.players-circle-arrows {
+    overflow: visible;
+    pointer-events: none;
+}
+
+.players-circle-track {
+    fill: none;
+    stroke: var(--border);
+    stroke-width: 2;
+    stroke-dasharray: 5 10;
+}
+
+.players-circle-center {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: 26%;
     display: flex;
-    flex-wrap: wrap;
-    align-items: stretch;
-    gap: 0.35rem 0;
+    flex-direction: column;
+    gap: .25rem;
+    text-align: center;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+}
+
+.players-circle-center strong {
+    color: var(--text);
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
 }
 
 .players-circle-item {
-    display: flex;
-    align-items: center;
-    gap: 0.2rem;
-    flex: 1 1 auto;
+    position: absolute;
+    transform: translate(-50%, -50%);
+    width: 28%;
     min-width: 0;
 }
 
-.players-circle-item .player-card {
-    flex: 1 1 140px;
-    min-width: 132px;
-    max-width: 220px;
+.player-seat-card {
+    display: flex;
+    flex-direction: column;
+    gap: .2rem;
+    width: 100%;
+    min-width: 0;
+    padding: .65rem .5rem;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--bg-panel-2);
+    color: var(--text);
+    text-align: center;
+    cursor: pointer;
+    transition: border-color .2s, background-color .2s, box-shadow .2s;
 }
 
-.players-circle-item .player-card.readonly {
+.player-seat-card.self {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, var(--bg-panel-2));
+}
+
+.player-seat-card.inspected {
+    outline: 1px dashed var(--muted);
+    outline-offset: 3px;
+}
+
+.player-seat-card.selected-player {
+    border-color: var(--accent-2);
+    box-shadow: 0 0 0 2px var(--accent-2);
+}
+
+.player-seat-card.actor {
+    border-color: var(--ok);
+    background: color-mix(in srgb, var(--ok) 15%, var(--bg-panel-2));
+    box-shadow: 0 0 0 2px var(--ok), 0 0 20px color-mix(in srgb, var(--ok) 30%, transparent);
+}
+
+.player-seat-card.actor .player-seat-status {
+    color: var(--ok);
+    font-weight: 700;
+}
+
+.player-seat-card:hover,
+.player-seat-card:focus-visible {
+    outline: 2px solid var(--link);
+    outline-offset: 3px;
+}
+
+.player-seat-meta {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0 .35rem;
+    color: var(--muted);
+    font-size: clamp(.6rem, 1.6vw, .72rem);
+}
+
+.player-seat-name {
+    display: block;
+    width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: clamp(.8rem, 2vw, 1rem);
+    font-weight: 700;
+}
+
+.player-seat-status {
+    min-height: 1.4em;
+    font-size: .72rem;
+    color: var(--violet-soft);
+}
+
+.player-seat-counts {
+    color: var(--muted);
+    font-size: clamp(.55rem, 1.6vw, .72rem);
+}
+
+.players-circle-hint {
+    text-align: center;
+    margin: .35rem 0 .8rem;
+}
+
+.player-inspection .player-card {
+    overflow-wrap: anywhere;
+}
+
+.player-inspection .player-card.readonly {
     cursor: default;
+}
+
+@media (max-width: 480px) {
+    .player-seat-card { padding: .4rem .2rem; gap: .1rem; }
+    .players-circle-center strong { font-size: .85rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .player-seat-card { transition: none; }
 }
 
 .player-seat {
@@ -783,36 +915,16 @@ input:focus {
     letter-spacing: 0.04em;
 }
 
-.seat-arrow {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    flex: 0 0 auto;
-    padding: 0 0.2rem;
-    color: var(--accent);
-    user-select: none;
-    min-width: 2rem;
+.players-circle-arrows .seat-arrow {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 5;
+    stroke-linecap: round;
 }
 
-.seat-arrow-glyph {
-    font-size: 1.35rem;
-    font-weight: 700;
-    line-height: 1;
-    color: var(--violet-soft);
-    text-shadow: 0 0 12px rgba(124, 92, 255, 0.45);
-}
-
-.seat-arrow-label {
-    font-size: 0.62rem;
-    color: var(--muted);
-    letter-spacing: 0.06em;
-    margin-top: 0.1rem;
-}
-
-.seat-arrow.wrap .seat-arrow-glyph {
-    color: var(--muted);
-    text-shadow: none;
+.players-circle-arrows .seat-arrow.actor {
+    stroke: var(--ok);
+    stroke-width: 7;
 }
 
 /* Right sidebar pieces */
